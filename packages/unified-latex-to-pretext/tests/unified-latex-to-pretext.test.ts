@@ -1457,11 +1457,11 @@ describe("unified-latex-to-pretext:unified-latex-to-pretext", () => {
     it("converts \\begin{objectives} and \\begin{outcomes} environments", async () => {
         html = process(`\\begin{objectives}\n\nLearn to code.\n\\end{objectives}`);
         expect(await normalizeHtml(html)).toEqual(
-            await normalizeHtml(`<objectives><p>Learn to code.</p></objectives>`)
+            await normalizeHtml(`<objectives><introduction><p>Learn to code.</p></introduction></objectives>`)
         );
         html = process(`\\begin{outcomes}\n\nStudents will understand X.\n\\end{outcomes}`);
         expect(await normalizeHtml(html)).toEqual(
-            await normalizeHtml(`<outcomes><p>Students will understand X.</p></outcomes>`)
+            await normalizeHtml(`<outcomes><introduction><p>Students will understand X.</p></introduction></outcomes>`)
         );
     });
     it("converts \\begin{reading-questions} environment to <reading-questions>", async () => {
@@ -1786,11 +1786,11 @@ describe("unified-latex-to-pretext:unified-latex-to-pretext", () => {
     it("converts \\begin{objectives} and \\begin{outcomes} environments", async () => {
         html = process(`\\begin{objectives}\n\nLearn to code.\n\\end{objectives}`);
         expect(await normalizeHtml(html)).toEqual(
-            await normalizeHtml(`<objectives><p>Learn to code.</p></objectives>`)
+            await normalizeHtml(`<objectives><introduction><p>Learn to code.</p></introduction></objectives>`)
         );
         html = process(`\\begin{outcomes}\n\nStudents will understand X.\n\\end{outcomes}`);
         expect(await normalizeHtml(html)).toEqual(
-            await normalizeHtml(`<outcomes><p>Students will understand X.</p></outcomes>`)
+            await normalizeHtml(`<outcomes><introduction><p>Students will understand X.</p></introduction></outcomes>`)
         );
     });
     it("converts \\begin{reading-questions} environment to <reading-questions>", async () => {
@@ -1896,6 +1896,88 @@ describe("unified-latex-to-pretext:unified-latex-to-pretext", () => {
         expect(await normalizeHtml(html)).toEqual(
             await normalizeHtml(`<listing><caption>My Code</caption><pre>\nx = 1\n</pre></listing>`)
         );
+    });
+    describe("objectives/outcomes follow GoalLike: title?, introduction?, list, conclusion?", () => {
+        it("splits prose around the list into <introduction> and <conclusion>", () => {
+            expect(
+                process(
+                    `\\begin{objectives} Some text, \\begin{itemize}\\item text \\end{itemize} Some more text\\end{objectives}`
+                )
+            ).toEqual(
+                `<objectives><introduction><p>Some text,</p></introduction><ul><li><p>text</p></li></ul><conclusion><p>Some more text</p></conclusion></objectives>`
+            );
+            expect(
+                process(
+                    `\\begin{outcomes}Before.\\begin{enumerate}\\item a\\end{enumerate}After.\\end{outcomes}`
+                )
+            ).toEqual(
+                `<outcomes><introduction><p>Before.</p></introduction><ol><li><p>a</p></li></ol><conclusion><p>After.</p></conclusion></outcomes>`
+            );
+        });
+        it("keeps a lone list a direct child, not inside a <p>", () => {
+            expect(
+                process(`\\begin{outcomes}\\begin{itemize}\\item only\\end{itemize}\\end{outcomes}`)
+            ).toEqual(`<outcomes><ul><li><p>only</p></li></ul></outcomes>`);
+        });
+        it("puts the title first and keeps multiple intro paragraphs together", () => {
+            expect(
+                process(
+                    `\\begin{objectives}[Goals]\n\nOne.\n\nTwo.\n\\begin{enumerate}\\item a\\end{enumerate}\n\\end{objectives}`
+                )
+            ).toEqual(
+                `<objectives><title>Goals</title><introduction><p>One.</p><p>Two.</p></introduction><ol><li><p>a</p></li></ol></objectives>`
+            );
+        });
+        it("emits no <introduction>/<conclusion> for comment-only sides", () => {
+            expect(
+                process(
+                    `\\begin{objectives}\\label{obj}\n% note\n\\begin{itemize}\\item x\\end{itemize}\n% note\n\\end{objectives}`
+                )
+            ).toEqual(`<objectives xml:id="obj"><ul><li><p>x</p></li></ul></objectives>`);
+        });
+        it("does not nest an explicit \\begin{introduction}", () => {
+            expect(
+                process(
+                    `\\begin{objectives}\\begin{introduction}Hi.\\end{introduction}\\begin{itemize}\\item x\\end{itemize}\\end{objectives}`
+                )
+            ).toEqual(
+                `<objectives><introduction><p>Hi.</p></introduction><ul><li><p>x</p></li></ul></objectives>`
+            );
+        });
+        it("uses the first list; later lists stay in the conclusion's paragraph", () => {
+            expect(
+                process(
+                    `\\begin{outcomes}\\begin{description}\\item[A] a\\end{description} mid \\begin{enumerate}\\item b\\end{enumerate}\\end{outcomes}`
+                )
+            ).toEqual(
+                `<outcomes><dl><li><title>A</title><p>a</p></li></dl><conclusion><p>mid <ol><li><p>b</p></li></ol></p></conclusion></outcomes>`
+            );
+        });
+        it("with no list, puts everything in an <introduction> and warns", () => {
+            const file = processLatexViaUnified()
+                .use(unifiedLatexToPretext, { producePretextFragment: true })
+                .use(xmlCompilePlugin)
+                .processSync({
+                    value: `\\begin{objectives}[Goals]\n\nOne.\n\nTwo.\n\\end{objectives}`,
+                });
+            expect(String(file.value)).toEqual(
+                `<objectives><title>Goals</title><introduction><p>One.</p><p>Two.</p></introduction></objectives>`
+            );
+            expect(
+                file.messages.filter((m) =>
+                    m.message.includes("\\begin{objectives} has no itemize")
+                )
+            ).toHaveLength(1);
+        });
+        it("does not warn when there is a list", () => {
+            const file = processLatexViaUnified()
+                .use(unifiedLatexToPretext, { producePretextFragment: true })
+                .use(xmlCompilePlugin)
+                .processSync({
+                    value: `\\begin{outcomes}\\begin{itemize}\\item x\\end{itemize}\\end{outcomes}`,
+                });
+            expect(file.messages).toHaveLength(0);
+        });
     });
 });
 

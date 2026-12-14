@@ -47,6 +47,9 @@
     - Vertical space (`\vspace`, `\vfill`, fractional `\vskip`) becomes `workspace` on the block it follows, and is
       dropped where PreTeXt has nowhere to put it.
     - Display math and lists go inside the paragraph they follow; `<pre>` stays beside it.
+    - `objectives` and `outcomes` follow PreTeXt's structure: text before the list becomes an `<introduction>`, text
+      after it a `<conclusion>`, and the list itself is no longer put inside a `<p>`. If there is no list, the content
+      becomes an `<introduction>` and a warning is given, since PreTeXt requires a list.
     - `\hline` in a `tabular` becomes `bottom="minor"` on the row above it, or `top="minor"` on the table when it
       comes first.
     - `sidebyside` and `sbsgroup` accept `key=value` options as attributes.

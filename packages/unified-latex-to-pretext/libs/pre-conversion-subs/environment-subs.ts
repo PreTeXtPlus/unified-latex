@@ -1,4 +1,5 @@
 import {
+    extractFromHtmlLike,
     htmlLike,
     isHtmlLikeTag,
 } from "@unified-latex/unified-latex-util-html-like";
@@ -301,6 +302,114 @@ function envFactory(
             content: content,
             attributes,
         });
+    };
+}
+
+/**
+ * The PreTeXt `List` pattern: the tags `itemize`/`enumerate`/`description`
+ * have already been converted into by the time a parent environment is
+ * replaced (replacement runs bottom-up).
+ */
+const GOAL_LIST_TAGS = new Set(["ol", "ul", "dl"]);
+
+function isGoalList(node: Ast.Node): boolean {
+    return (
+        isHtmlLikeTag(node) &&
+        GOAL_LIST_TAGS.has(extractFromHtmlLike(node as Ast.Macro).tag)
+    );
+}
+
+/**
+ * Wrap the prose on one side of a goal-like list in `<introduction>` or
+ * `<conclusion>`. Both are `oneOrMore BlockText` in the schema, so a side with
+ * nothing but whitespace/comments produces no element at all. If the author
+ * already wrote `\begin{introduction}...\end{introduction}` themselves, it is
+ * kept as-is rather than nested inside a second one.
+ */
+function wrapGoalPart(
+    tag: "introduction" | "conclusion",
+    nodes: Ast.Node[]
+): Ast.Node[] {
+    const pars = wrapPars(nodes);
+    const substantive = pars.filter(
+        (node) => node.type !== "whitespace" && node.type !== "comment"
+    );
+    if (substantive.length === 0) {
+        return [];
+    }
+    const [only] = substantive;
+    if (
+        substantive.length === 1 &&
+        isHtmlLikeTag(only) &&
+        extractFromHtmlLike(only as Ast.Macro).tag === tag
+    ) {
+        return pars;
+    }
+    return [htmlLike({ tag, content: pars })];
+}
+
+/**
+ * Handle an `objectives`/`outcomes` environment that contains no list at all.
+ * The schema requires exactly one `<ol>`/`<ul>`/`<dl>`, so no valid structure
+ * is possible. Rather than invent a list from the author's prose, keep it as
+ * the `<introduction>` (the schema-correct home for prose here) and warn, so
+ * the author can add the list themselves.
+ */
+function goalLikeWithoutList(
+    env: Ast.Environment,
+    file?: VFile
+): Ast.Node[] {
+    if (file) {
+        const envName = printRaw(env.env);
+        const message = makeWarningMessage(
+            env,
+            `\\begin{${envName}} has no itemize, enumerate or description list, which PreTeXt's <${envName}> requires; its content was put in an <introduction>.`,
+            "env-subs"
+        );
+        file.message(message, message.place, message.source);
+    }
+    return wrapGoalPart("introduction", env.content);
+}
+
+/**
+ * Create a converter for PreTeXt's `GoalLike` elements, `<objectives>` and
+ * `<outcomes>`, whose content model is
+ *
+ *     title?, introduction?, (ol | ul | dl), conclusion?
+ *
+ * The list is a direct child -- *not* inside a `<p>`, which is where
+ * `wrapPars` would otherwise put it -- so the environment body is split at its
+ * first list: prose before it becomes the `<introduction>`, prose after it the
+ * `<conclusion>`. Any later list lands in the conclusion, where it is wrapped
+ * into a paragraph like any other list.
+ */
+function goalLikeFactory(
+    tag: "objectives" | "outcomes"
+): (env: Ast.Environment, info: VisitInfo, file?: VFile) => Ast.Macro {
+    return (env, _info, file) => {
+        const content: Ast.Node[] = [];
+        const title = getArgsContent(env)[0];
+        if (title) {
+            content.push(htmlLike({ tag: "title", content: title }));
+        }
+
+        const listIndex = env.content.findIndex(isGoalList);
+        if (listIndex === -1) {
+            content.push(...goalLikeWithoutList(env, file));
+        } else {
+            content.push(
+                ...wrapGoalPart(
+                    "introduction",
+                    env.content.slice(0, listIndex)
+                ),
+                env.content[listIndex],
+                ...wrapGoalPart(
+                    "conclusion",
+                    env.content.slice(listIndex + 1)
+                )
+            );
+        }
+        return htmlLike({ tag, content });
     };
 }
 
@@ -779,8 +888,8 @@ export const environmentReplacements: Record<
     introduction: envFactory("introduction"),
     conclusion: envFactory("conclusion"),
     paragraphs: envFactory("paragraphs"),
-    objectives: envFactory("objectives"),
-    outcomes: envFactory("outcomes"),
+    objectives: goalLikeFactory("objectives"),
+    outcomes: goalLikeFactory("outcomes"),
     // Figure-like named containers
     list: envFactory("list", {
         requiresStatementTag: false,
